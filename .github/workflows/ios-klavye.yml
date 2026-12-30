@@ -1,0 +1,65 @@
+name: iOS klavye APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: HeliBorg/HeliBoard
+          ref: 106386356f0ff5b13ab6617bca4d1cea4d9513e6
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: iOS gorunumu uygula
+        run: |
+          cat > patch.py <<'PY'
+
+          import re, glob
+          def sub(path, old, new):
+              s = open(path).read()
+              assert old in s, f"{path}: {old}"
+              open(path, "w").write(s.replace(old, new, 1))
+
+          d = "app/src/main/java/helium314/keyboard/latin/settings/Defaults.kt"
+          sub(d, "PREF_THEME_STYLE = KeyboardTheme.STYLE_MATERIAL", "PREF_THEME_STYLE = KeyboardTheme.STYLE_ROUNDED")
+          sub(d, "PREF_THEME_KEY_BORDERS = false", "PREF_THEME_KEY_BORDERS = true")
+
+          t = "app/src/main/java/helium314/keyboard/keyboard/KeyboardTheme.kt"
+          def theme(name, c):
+              s = open(t).read()
+              a = s.index(f"                {name} -> DefaultColors(")
+              b = s.index("                )\n", a) + len("                )\n")
+              args = ["themeStyle", "hasBorders"] + [f'"{x}".toColorInt()' for x in c] + ["keyboardBackground = backgroundImage"]
+              body = ",\n".join("                    " + x for x in args)
+              open(t, "w").write(s[:a] + f"                {name} -> DefaultColors(\n{body}\n                )\n" + s[b:])
+
+          # accent, background, key, functional, spacebar, text, hint
+          theme("THEME_LIGHT", ["#007AFF", "#D1D4DB", "#FFFFFF", "#ABB0BC", "#FFFFFF", "#000000", "#6E6E73"])
+          theme("THEME_DARK", ["#0A84FF", "#2B2B2B", "#6B6B6B", "#464646", "#6B6B6B", "#FFFFFF", "#B0B0B5"])
+
+          n = 0
+          for f in glob.glob("app/src/main/res/drawable*/btn_keyboard_key*rounded*.xml"):
+              s = open(f).read()
+              s, k = re.subn(r'android:radius="(10|500)dp"', 'android:radius="5dp"', s)
+              open(f, "w").write(s); n += k
+          assert n > 0
+          print("iOS theme applied, corners:", n)
+          PY
+          python3 patch.py
+
+      - name: APK derle
+        run: chmod +x gradlew && ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-klavye
+          path: app/build/outputs/apk/debug/*.apk
